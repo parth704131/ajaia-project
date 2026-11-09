@@ -20,6 +20,36 @@ TipTap, and PostgreSQL.
 - npm 11 or newer
 - PostgreSQL 15 or newer
 
+Alternatively, use Docker Desktop without installing Node.js or PostgreSQL locally.
+
+## Docker setup
+
+Build and start the React development server, Express API, and PostgreSQL database:
+
+```bash
+docker compose up --build
+```
+
+Open <http://localhost:5173>. On startup, the app waits for PostgreSQL, applies all
+committed Drizzle migrations, idempotently seeds Alice, Bob, and Carol, and then
+starts both development servers. Source files are mounted for hot reload, and
+PostgreSQL data persists in the `ajaia_postgres_data` volume.
+
+Stop containers without deleting documents:
+
+```bash
+docker compose down
+```
+
+Intentionally reset the Docker database:
+
+```bash
+docker compose down --volumes
+```
+
+The frontend and API use ports 5173 and 3002. Docker uses the local-only PostgreSQL
+credentials `postgres` / `postgres`; they must not be reused in a deployed environment.
+
 ## Local setup
 
 ```bash
