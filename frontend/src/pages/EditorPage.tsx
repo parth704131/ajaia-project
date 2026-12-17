@@ -1,8 +1,7 @@
 import {
   AlertTriangle,
   ArrowLeft,
-  Check,
-  CloudOff,
+  Circle,
   LoaderCircle,
   RefreshCw,
   Share2,
@@ -12,9 +11,10 @@ import { Link, useParams } from "react-router-dom";
 import { DocumentEditor } from "../components/editor/DocumentEditor";
 import { ShareDialog } from "../components/sharing/ShareDialog";
 import {
-  useDocumentAutosave,
-  type SaveStatus,
-} from "../hooks/use-document-autosave";
+  collaboratorColor,
+  type CollaborationStatus,
+  useDocumentCollaboration,
+} from "../hooks/use-document-collaboration";
 import { useInitializeUsers } from "../hooks/use-initialize-users";
 import { fetchDocument, renameDocument } from "../services/api/document-api";
 import { useUserStore } from "../state/store";
@@ -156,10 +156,12 @@ function LoadedEditor({
   const [title, setTitle] = useState(initialData.document.title);
   const [titleError, setTitleError] = useState<string | null>(null);
   const [shareOpen, setShareOpen] = useState(false);
-  const autosave = useDocumentAutosave({
+  const currentUser = users.find((user) => user.id === userId);
+  const collaboration = useDocumentCollaboration({
     documentId,
     userId,
-    initialVersion: initialData.document.version,
+    userName: currentUser?.name ?? "Unknown user",
+    canEdit: initialData.access !== "viewer",
   });
   const isOwner = initialData.access === "owner";
 
@@ -179,6 +181,14 @@ function LoadedEditor({
         reason instanceof Error ? reason.message : "Could not rename document",
       );
     }
+  }
+
+  if (!collaboration.session) {
+    return (
+      <div className="grid min-h-screen place-items-center">
+        <LoaderCircle className="animate-spin text-moss-700" size={28} />
+      </div>
+    );
   }
 
   return (
@@ -213,10 +223,20 @@ function LoadedEditor({
             </p>
           </div>
           <SaveIndicator
-            status={autosave.status}
-            savedAt={autosave.savedAt}
-            onRetry={autosave.retry}
+            status={collaboration.status}
           />
+          <div className="hidden items-center -space-x-2 sm:flex" aria-label="Active collaborators">
+            {collaboration.activeUsers.map((user) => (
+              <span
+                key={user.id}
+                title={user.name}
+                className="grid size-8 place-items-center rounded-full border-2 border-white text-xs font-bold text-white"
+                style={{ backgroundColor: user.color }}
+              >
+                {user.name.charAt(0).toUpperCase()}
+              </span>
+            ))}
+          </div>
           <button
             onClick={() => setShareOpen(true)}
             disabled={!isOwner}
@@ -241,20 +261,20 @@ function LoadedEditor({
           </select>
         </div>
       </header>
-      {autosave.status === "conflict" && (
+      {collaboration.status === "denied" && (
         <div className="border-b border-amber-200 bg-amber-50 px-4 py-3 text-center text-sm text-amber-900">
-          This document changed elsewhere.{" "}
-          <button
-            onClick={() => window.location.reload()}
-            className="font-bold underline"
-          >
-            Reload the latest version
-          </button>
+          Your access to this document was denied or revoked.
         </div>
       )}
       <DocumentEditor
-        content={initialData.document.content}
-        onChange={autosave.queueSave}
+        key={`${documentId}:${userId}:${collaboration.session.document.clientID}`}
+        document={collaboration.session.document}
+        provider={collaboration.session.provider}
+        user={{
+          name: currentUser?.name ?? "Unknown user",
+          color: collaboratorColor(userId),
+        }}
+        editable={initialData.access !== "viewer" && collaboration.status !== "denied"}
       />
       {shareOpen && (
         <ShareDialog
@@ -270,42 +290,38 @@ function LoadedEditor({
 
 function SaveIndicator({
   status,
-  savedAt,
-  onRetry,
 }: {
-  status: SaveStatus;
-  savedAt: Date | null;
-  onRetry: () => void;
+  status: CollaborationStatus;
 }) {
-  if (status === "saving" || status === "unsaved")
+  if (status === "connecting" || status === "synchronizing" || status === "saving")
     return (
       <span className="hidden items-center gap-1.5 text-xs font-semibold text-ink-500 md:inline-flex">
         <LoaderCircle
-          className={status === "saving" ? "animate-spin" : ""}
+          className="animate-spin"
           size={14}
         />
-        {status === "saving" ? "Saving…" : "Unsaved"}
+        {status === "connecting"
+          ? "Connecting…"
+          : status === "saving"
+            ? "Saving…"
+            : "Synchronizing…"}
       </span>
     );
-  if (status === "error")
-    return (
-      <button
-        onClick={onRetry}
-        className="hidden items-center gap-1.5 text-xs font-bold text-red-700 md:inline-flex"
-      >
-        <CloudOff size={14} /> Save failed · Retry
-      </button>
-    );
-  if (status === "conflict")
+  if (status === "offline" || status === "denied" || status === "save-error")
     return (
       <span className="hidden items-center gap-1.5 text-xs font-bold text-amber-700 md:inline-flex">
-        <AlertTriangle size={14} /> Conflict
+        <AlertTriangle size={14} />{" "}
+        {status === "denied"
+          ? "Access denied"
+          : status === "save-error"
+            ? "Save failed"
+            : "Offline · reconnecting"}
       </span>
     );
   return (
     <span className="hidden items-center gap-1.5 text-xs font-semibold text-ink-500 md:inline-flex">
-      <Check size={14} className="text-moss-600" />
-      {savedAt ? "Saved just now" : "Saved"}
+      <Circle size={10} fill="currentColor" className="text-moss-600" />
+      {status === "saved" ? "Saved" : "Live"}
     </span>
   );
 }

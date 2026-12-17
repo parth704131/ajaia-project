@@ -109,4 +109,5 @@ export const updateDocumentContentSchema = z.object({
 
 export const shareDocumentSchema = z.object({
   userId: z.uuid(),
+  role: z.enum(["editor", "viewer"]).default("editor"),
 });

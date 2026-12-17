@@ -1,6 +1,7 @@
 import type { DocumentContent } from "../db/content.js";
 
-export type DocumentAccess = "owner" | "editor";
+export type ShareRole = "editor" | "viewer";
+export type DocumentAccess = "owner" | ShareRole;
 
 export type DocumentCard = {
   id: string;

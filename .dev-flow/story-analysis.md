@@ -1,210 +1,178 @@
-# Story Analysis — Ajaia Collaborative Docs
+# Story Analysis: Real-time Collaborative Editing
 
 ## Problem and intended outcome
 
-Build a reviewer-friendly collaborative document editor within a 4–6 hour delivery
-window. The product must demonstrate a coherent full-stack slice: document creation,
-rich-text editing, persistence, file import, and owner-controlled sharing. The goal is
-not feature parity with Google Docs; it is a dependable core workflow with explicit
-scope decisions.
+The application currently saves complete Tiptap JSON documents over HTTP with an
+optimistic integer version. Concurrent saves conflict and require a reload. Upgrade
+document content editing so authorized users share a Yjs document through a
+single-instance Hocuspocus WebSocket server, converge after concurrent or offline
+edits, see ephemeral presence, and restore committed state from PostgreSQL.
 
-## Reference-repository assessment
+Yjs becomes the sole authority for collaborative document content. The existing
+HTTP API remains responsible for document metadata, sharing, title changes, and
+deletion. The legacy whole-document autosave path must not write content after a
+document enters collaborative mode.
 
-The referenced `mdamorgit/google-docs-ajaia` project uses SvelteKit, TipTap, Supabase
-Postgres, and a centralized policy/repository structure. We will adapt its sound
-product and architecture patterns to our chosen React + Express stack:
+## Users and primary flows
 
-- Store TipTap JSON rather than HTML so formatting survives reloads predictably.
-- Model shares in a join table instead of embedding user IDs in documents.
-- Enforce owner/access rules in Express middleware/services, never only in React.
-- Keep editor extensions in one registry used by rendering and import conversion.
-- Use debounced autosave with visible states and a final best-effort navigation flush.
-- Separate owned and shared documents on the dashboard.
+### Owner
 
-We will not copy the reference project's self-managed password authentication,
-`.docx` import, images, tables, alignment controls, or real-time features. Those are
-outside the assignment's minimum requirements and create disproportionate schedule,
-security, and fidelity risk.
+- Opens an owned document and joins `document:<document-id>`.
+- Edits concurrently, sees collaborators and connection/durability state.
+- Manages sharing through the existing HTTP flow.
+- Can revoke an active editor or viewer and have the existing socket removed.
 
-## Users
+### Editor
 
-- Alice: seeded document owner and default active user.
-- Bob: seeded collaborator used to demonstrate sharing and shared edits.
-- Carol: seeded unshared user used to demonstrate access denial.
-- Reviewer: switches between seeded users without signup or credentials.
+- Opens a shared document after HTTP metadata authorization.
+- Connects to the same room, edits, reconnects, and synchronizes queued changes.
+- Cannot rename, delete, or manage sharing.
 
-## Primary flows
+### Viewer
 
-1. Reviewer selects Alice and creates a new document.
-2. Alice renames it and edits formatted content in TipTap.
-3. Autosave persists the title/content and displays saving success or failure.
-4. Alice returns to the dashboard and reopens the persisted document.
-5. Alice imports a `.txt` or `.md` file as a new editable document.
-6. Alice shares a document with Bob.
-7. Reviewer switches to Bob, sees the document under "Shared with me", opens it,
-   edits it, and verifies Alice can see the update.
-8. Reviewer switches to Carol and verifies that the document is not listed and a
-   direct URL returns an access-denied experience.
+- Opens a shared document and receives collaborative content and presence.
+- Uses a read-only editor and cannot submit Yjs document mutations.
+- May publish awareness while connected.
+
+### Unauthorized or revoked user
+
+- Cannot join the WebSocket room.
+- Is disconnected from an existing room when access is revoked or the document is
+  deleted, and cannot reconnect without restored access.
 
 ## Acceptance criteria
 
-### Document lifecycle
-
-- A user can create a document with a default title and empty valid TipTap content.
-- An owner can rename a document to a trimmed, non-empty title up to 120 characters.
-- An owner or shared editor can edit content using bold, italic, underline, H1/H2,
-  bullet lists, and numbered lists.
-- Saved TipTap JSON and title remain after refresh and server restart.
-- The dashboard orders documents by most recently updated.
-
-### Saving and recovery
-
-- Content autosaves after approximately 800 ms without changes.
-- The editor visibly distinguishes saving, saved, and failed states.
-- A failed save keeps the local editor content and offers a retry action.
-- Stale save responses cannot incorrectly replace the status of a newer save.
-- Pending timers/requests are cleaned up when the editor unmounts.
-
-### Import
-
-- The UI clearly states that `.txt` and `.md` files up to 1 MB are supported.
-- A valid file creates a new document using the filename as its title.
-- Markdown headings, emphasis, and lists that TipTap supports are preserved.
-- Unsupported, empty, and oversized files return actionable validation messages.
-
-### Sharing and authorization
-
-- Every document has exactly one owner.
-- Only the owner can grant or revoke access and rename/delete the document.
-- An owner can grant Bob editor access but cannot share with themselves or create a
-  duplicate share.
-- Shared editors can open and update content but cannot manage sharing or ownership.
-- Dashboard sections visibly distinguish owned and shared documents.
-- Express returns 401 for missing user identity, 403 for denied access, and 404 for
-  a missing document without silently swallowing errors.
-
-### Engineering and delivery
-
-- Database schema and seed command are reproducible.
-- API input is validated with Zod and upload boundaries are enforced server-side.
-- At minimum, policy/API tests cover owner access, shared access, and denied access.
-- Build, type-check, tests, and a browser smoke flow pass.
-- README, ARCHITECTURE.md, AI_WORKFLOW.md, SUBMISSION.md, deployment config, and
-  walkthrough-link placeholder are included.
-
-## Proposed architecture
-
-```text
-React + Vite
-  Dashboard / Editor / Share dialog / Import dialog / User switcher
-        |
-        | REST JSON + multipart upload; x-user-id identifies seeded reviewer user
-        v
-Express API
-  routes -> Zod validation -> access policy -> service/repository
-        |
-        v
-PostgreSQL
-  users <- documents -> document_shares
-                  |
-             TipTap JSONB
-```
-
-### Frontend boundaries
-
-- `src/api/`: typed fetch client and normalized API errors.
-- `src/features/documents/`: dashboard, document cards, create/import actions.
-- `src/features/editor/`: TipTap editor, toolbar, autosave state machine.
-- `src/features/sharing/`: share dialog and collaborator list.
-- `src/context/CurrentUserContext.tsx`: seeded-user selection persisted locally.
-- React Router routes: `/` and `/documents/:documentId`.
-
-### Backend boundaries
-
-- `src/routes/`: users, documents, sharing, import endpoints.
-- `src/middleware/currentUser.ts`: validates `x-user-id` against seeded users.
-- `src/policies/documentPolicy.ts`: owner/access checks used by every protected route.
-- `src/services/`: document and import orchestration.
-- `src/db/`: Drizzle schema, connection, migrations, seed data, repositories.
-- `src/errors/`: consistent API error envelope and final error middleware.
-
-### Data model
-
-- `users(id UUID PK, name, email UNIQUE, created_at)`
-- `documents(id UUID PK, title, content JSONB, owner_id FK, created_at,
-  updated_at, updated_by FK)`
-- `document_shares(document_id FK, user_id FK, role, created_at,
-  PRIMARY KEY(document_id, user_id))`
-- Cascading document deletion removes its share rows.
-- Shipped role is `editor`; the role column permits future `viewer` support.
-
-### API surface
-
-- `GET /api/users`
-- `GET /api/documents`
-- `POST /api/documents`
-- `GET /api/documents/:id`
-- `PATCH /api/documents/:id`
-- `DELETE /api/documents/:id`
-- `POST /api/documents/:id/shares`
-- `DELETE /api/documents/:id/shares/:userId`
-- `POST /api/import`
+1. Two authorized editors in the same document room see each other's changes without
+   refreshing and eventually hold equivalent Yjs state.
+2. Concurrent independent inserts are retained and converge without HTTP version
+   conflicts or last-write-wins replacement.
+3. Presence shows active collaborators, stable colors, remote cursors, and selections;
+   stale awareness disappears after disconnect.
+4. Connection UI distinguishes connecting, connected/synchronizing, saved, offline or
+   reconnecting, and persistence failure without falsely claiming durability.
+5. A committed Yjs snapshot survives browser refresh and collaboration-server restart.
+6. IndexedDB restores local pending edits after refresh and synchronizes them after
+   reconnecting.
+7. Existing Tiptap JSON is imported into a Yjs document exactly once when no
+   collaborative state exists, including under simultaneous first connections.
+8. Owners and editors may mutate content. Viewers receive updates but document
+   mutations are rejected by the server, independent of client read-only controls.
+9. Unshared users are rejected during connection authentication. Revoked users lose
+   existing access within the running single server process and fail reconnection.
+10. Navigating away or switching document/user destroys the editor, providers,
+    listeners, and Y.Doc without stale callbacks updating the new page.
+11. Title and sharing HTTP behavior continues to work, while the legacy content-save
+    endpoint cannot overwrite collaborative content.
+12. Type-check, automated backend tests, production build, and a two-browser
+    collaboration flow pass.
 
 ## Edge cases and failure behavior
 
-- Invalid/missing current user: show user-session recovery rather than an empty list.
-- Empty dashboard: explain how to create or import the first document.
-- Deleted document opened from stale URL: dedicated not-found state with dashboard link.
-- Denied document: dedicated access-denied state without leaking its contents.
-- Import parse failure: no partial document row is created.
-- Network loss during autosave: retain local edits, show retry, save on next change/retry.
-- Rapid edits: debounce and sequence saves so old responses cannot mark new content saved.
-- Duplicate sharing: idempotent response or validation message, never duplicate rows.
+- Two clients initialize an old JSON document simultaneously: persistence must use a
+  transaction/row lock or atomic insert so both load the same canonical state.
+- PostgreSQL persistence fails after an update is shared: keep the session alive when
+  safe, report an unsaved/error state, retry serially, and never display `Saved` for
+  the failed revision.
+- A socket presents a malformed room name, document ID, or identity: reject it without
+  querying arbitrary rooms or leaking document existence.
+- Viewer client attempts to forge an update: close/reject the mutation server-side.
+- User is revoked while offline: clear or quarantine that user's local IndexedDB copy
+  after the server denies reconnection; do not upload cached mutations.
+- Document is deleted while users are connected: disconnect the room and reject future
+  loads.
+- Multiple tabs for one user: cursors remain session-specific; the active-user list is
+  deduplicated by user ID.
+- Empty or malformed persisted binary state: fail with an actionable server error; do
+  not silently replace durable content.
+- Browser lacks IndexedDB: online collaboration still works and the UI exposes reduced
+  offline durability rather than failing the editor.
 
 ## Affected areas and integration points
 
-- Existing frontend placeholder becomes routed dashboard/editor application.
-- Existing Express health app gains API routers and error middleware.
-- Root scripts gain database migration/seed commands.
-- Deployment must inject a database URL and serve the built React application.
+### Backend
+
+- Add a dedicated Drizzle model and new immutable migration for collaborative binary
+  state (`bytea`, document foreign key, revision/timestamps).
+- Add a collaboration repository for Drizzle reads/writes only.
+- Add collaboration services for authorization, atomic legacy initialization,
+  serialized persistence, and active-session revocation coordination.
+- Extend document-share role constraints and transport types to support `viewer`.
+- Add a persistent Hocuspocus server entry point integrated with the existing Node
+  process or started alongside it; Vercel request functions are not the WebSocket
+  runtime.
+- Connect share revocation and deletion use cases to the single-process session
+  coordinator without putting WebSocket behavior in repositories/controllers.
+- Retire or reject legacy content writes after collaborative state exists.
+
+### Frontend
+
+- Add one collaboration hook that owns Y.Doc, Hocuspocus provider, IndexedDB provider,
+  awareness listeners, status state, and teardown.
+- Register Tiptap Collaboration and collaboration-caret extensions in the single
+  extension registry; disable StarterKit history when Yjs history is active.
+- Replace JSON autosave/conflict UI with synchronization and durability status.
+- Add active-user presentation and read-only viewer behavior.
+- Add a configurable WebSocket URL and stable user-color derivation.
+
+### Development and deployment
+
+- Extend the root Docker setup for the persistent WebSocket endpoint and expose its
+  URL to Vite.
+- Document that production collaboration requires a persistent Node/WebSocket host;
+  Redis and multi-instance fan-out remain out of scope.
 
 ## Assumptions
 
-- Mocked seeded-user switching satisfies the assignment's authentication allowance.
-- All shared users are editors; only owners manage document metadata and access.
-- Import means creating a new document, not attaching a binary file.
-- English UI and desktop-first responsive behavior are sufficient.
-- One process serves API and production frontend to simplify deployment.
+- The sample continues to use the existing `x-user-id` demo identity model. The
+  WebSocket handshake carries a short-lived server-issued collaboration token or an
+  equivalent validated demo credential; it is not represented as production auth.
+- Viewer is included because the story explicitly defines viewer behavior, even though
+  the existing database currently supports only editor shares.
+- Content is stored as a compact complete Yjs snapshot per document. An append-only
+  update log and snapshot compaction are unnecessary for this single-instance sample.
+- Titles remain owner-only HTTP metadata and are not placed in the Yjs document.
+- Immediate revocation coordination is guaranteed only inside one collaboration
+  process. Distributed revocation is out of scope.
+- Presence is ephemeral and never stored in PostgreSQL or IndexedDB as durable domain
+  state.
 
 ## Explicit non-goals
 
-- Real authentication, password reset, invitations, or email delivery.
-- Real-time editing, presence, CRDT/OT, comments, suggestions, or version history.
-- `.docx`, PDF, image, table, link, and attachment workflows.
-- Public links, viewer/commenter UI, teams, workspaces, or ownership transfer.
-- Pixel parity with Google Docs.
+- Redis, multi-instance Hocuspocus, horizontal scaling, or distributed locking.
+- Comments, suggestions, audit history, named versions, or rollback.
+- Collaborative title/sharing edits.
+- Enterprise authentication or production session management.
+- Advanced offline-first conflict UX beyond Yjs/IndexedDB synchronization.
+- Rebuilding existing CRUD, import, sharing, or document-list functionality.
 
 ## Ambiguities
 
-### Blocking decisions
+### Blocking
 
-- None. Local development uses local PostgreSQL; production uses Neon PostgreSQL
-  connected through Vercel. Both use the same Drizzle schema and migrations.
+None. The story explicitly calls for viewer behavior, durable PostgreSQL state,
+IndexedDB recovery, and active-session revocation. The bounded single-instance choices
+above satisfy those requirements without expanding into distributed infrastructure.
 
-### Non-blocking assumptions
+### Non-blocking decisions captured for specification
 
-- Product name: "Ajaia Docs".
-- `.txt` and `.md` are the only supported imports.
-- Shared users have edit access, while owner-only operations remain protected.
-- Reviewer identity uses a mocked Alice/Bob/Carol user switcher.
-- Delete is included as a small, coherent lifecycle affordance even though the prompt
-  does not explicitly require it; it can be cut first if schedule pressure appears.
+- Exact collaboration token shape and lifetime.
+- Whether HTTP and Hocuspocus share one port or run as two processes/ports.
+- Exact persistence acknowledgement transport used to drive the client `Saved` state.
+- IndexedDB deletion timing after access denial, balanced against transient failures.
+- Whether the old JSON content column remains as a compatibility snapshot or becomes
+  legacy-only after Yjs initialization.
 
 ## Verification strategy
 
-- Unit tests for Markdown/text conversion and policy decisions.
-- Supertest integration tests for document CRUD, access denial, and sharing.
-- Database integration test using an isolated test database/schema where practical.
-- Production build and TypeScript checks for both workspaces.
-- Browser smoke test: Alice creates/formats/imports/shares; Bob reopens/edits; Carol is
-  denied; refresh preserves content and formatting.
+- Unit-test document policies for owner/editor/viewer mutation rules.
+- Integration-test collaboration-state initialization and snapshot persistence against
+  PostgreSQL where the repository test environment permits it.
+- Test HTTP sharing contracts for viewer grants and revocation.
+- Start a real Hocuspocus server in tests and connect two Yjs providers to verify
+  synchronization, convergence, unauthorized rejection, viewer write rejection,
+  reconnection, and revocation.
+- Test client collaboration lifecycle/status logic with the frontend's available test
+  tooling; add only the minimum test framework needed if none exists and approved.
+- Run type-check, backend tests, production build, Docker Compose validation, and a
+  two-browser manual flow covering cursors, concurrent edits, refresh, offline recovery,
+  and revocation.

@@ -5,7 +5,7 @@ import {
   revokeShare,
   shareDocument,
 } from "../../services/api/document-api";
-import type { Collaborator, User } from "../../types/api.types";
+import type { Collaborator, ShareRole, User } from "../../types/api.types";
 
 export function ShareDialog({
   documentId,
@@ -20,6 +20,7 @@ export function ShareDialog({
 }) {
   const [collaborators, setCollaborators] = useState<Collaborator[]>([]);
   const [selectedUserId, setSelectedUserId] = useState("");
+  const [selectedRole, setSelectedRole] = useState<ShareRole>("editor");
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -60,7 +61,7 @@ export function ShareDialog({
     setSubmitting(true);
     setError(null);
     try {
-      await shareDocument(documentId, ownerId, selectedUserId);
+      await shareDocument(documentId, ownerId, selectedUserId, selectedRole);
       setSelectedUserId("");
       await load();
     } catch (reason: unknown) {
@@ -128,6 +129,15 @@ export function ShareDialog({
               </option>
             ))}
           </select>
+          <select
+            value={selectedRole}
+            onChange={(event) => setSelectedRole(event.target.value as ShareRole)}
+            aria-label="Access role"
+            className="rounded-xl border border-line px-3 py-2.5 text-sm outline-none focus:border-moss-600"
+          >
+            <option value="editor">Editor</option>
+            <option value="viewer">Viewer</option>
+          </select>
           <button
             onClick={() => void handleShare()}
             disabled={!selectedUserId || submitting}
@@ -160,7 +170,7 @@ export function ShareDialog({
                   <div className="min-w-0">
                     <p className="truncate text-sm font-bold">{person.name}</p>
                     <p className="truncate text-xs text-ink-500">
-                      {person.email} · Editor
+                      {person.email} · {person.role === "editor" ? "Editor" : "Viewer"}
                     </p>
                   </div>
                   <button

@@ -21,6 +21,7 @@ export const shareDocument: RequestHandler = async (request, response) => {
     documentId,
     request.currentUser.id,
     input.userId,
+    input.role,
   );
   response.status(201).json({ data });
 };

@@ -1,235 +1,245 @@
-# Design — Ajaia Collaborative Docs
+# Design: Real-time Collaborative Document Editing
 
 ## System shape
 
-```text
-Browser
-  React dashboard/editor/dialogs
-  TipTap document model
-        |
-        | /api REST + x-user-id
-        v
-Express application (one Vercel Function in production)
-  request identity -> validation -> policy -> repository
-        |
-        v
-PostgreSQL
-  local instance in development / Neon in production
-```
-
-The production Vite build is a static Vercel output. Express is exported as a Vercel
-Function and does not attempt to serve files using `express.static`.
-
-## Frontend design
-
-### Routes
-
-- `/`: workspace dashboard with user switcher, create/import actions, owned cards,
-  shared cards, empty states, skeletons, and retryable load errors.
-- `/documents/:documentId`: editor with back navigation, inline title, save status,
-  toolbar, centered document page, access badge, and owner-only Share button.
-
-### Modules
-
-- `src/services/api`: fetch wrapper and normalized `ApiError`.
-- `src/state/store`: Zustand stores; selected seeded user is persisted.
-- `src/ui`: Button, Dialog, Menu, Input, Toast, Skeleton, EmptyState.
-- `src/components/documents`: dashboard cards and create/import interactions.
-- `src/components/editor`: TipTap extensions, toolbar, and editor surface.
-- `src/components/sharing`: collaborators and grant/revoke dialog.
-- `src/hooks`: reusable async and autosave lifecycle behavior.
-- `src/types`: API and editor types.
-
-### Visual system
-
-- Warm off-white workspace background and white paper surface.
-- Deep ink text, restrained emerald brand color, and subtle borders/shadows.
-- Inter/system typography with high-contrast editor content.
-- 8 px spacing rhythm, rounded controls, strong focus rings, and 44 px primary targets.
-- Purposeful hover/pressed/disabled states and lightweight transitions.
-- Desktop-first editor with responsive dashboard and wrapping toolbar.
-- No generic component-library skin; Tailwind utilities support custom components.
-
-### Editor model
-
-One `editorExtensions.ts` registry defines StarterKit behavior and Underline. Content is
-read/written as TipTap JSON. The initial document is:
-
-```json
-{ "type": "doc", "content": [{ "type": "paragraph" }] }
-```
-
-Autosave waits 800 ms after an update. Each save gets a monotonically increasing
-sequence number; only the newest completion may change UI status. Failed saves retain
-the editor content and expose Retry. The hook clears timers and aborts stale requests
-on unmount, with a best-effort `keepalive` flush for pending content.
-
-## Backend design
-
-### Layers
-
-- Feature routes declare paths and middleware only.
-- Controllers translate HTTP input/output and contain no database queries.
-- Zod schemas validate headers, params, JSON bodies, and import metadata.
-- `currentUser` middleware resolves `x-user-id` to a seeded database user.
-- Document policy returns `owner`, `editor`, or denied.
-- Services implement use cases and coordinate policy, transactions, and repositories.
-- Functional Drizzle repositories own database queries and contain no HTTP behavior.
-- Final error middleware returns `{ error: { code, message, details? } }`.
-
-The dependency direction is route → controller → service → repository → database,
-with services calling centralized policies. Each layer has a separate top-level
-folder. Controllers, services, and repositories use named functions rather than
-classes.
-
-### Backend structure
+The backend's existing Node entry point will start Express on port `3002` and the
+Hocuspocus built-in server on port `3003` in the same Node process. They share services
+and the active-session coordinator while retaining their supported server lifecycles.
 
 ```text
-backend/src/
-├── app.ts
-├── server.ts
-├── db/
-│   ├── client.ts
-│   ├── content.ts
-│   ├── models/
-│   │   ├── user.model.ts
-│   │   ├── document.model.ts
-│   │   ├── document-share.model.ts
-│   │   └── index.ts
-│   └── seed.ts
-├── errors/
-├── middleware/
-├── controllers/
-├── services/
-├── repositories/
-├── routes/
-├── validators/
-├── parsers/
-├── types/
-└── policies/
+EditorPage
+  -> collaboration session hook
+       -> Y.Doc
+       -> IndexeddbPersistence
+       -> HocuspocusProvider -> /collaboration
+  -> DocumentEditor
+       -> Tiptap Collaboration
+       -> Tiptap CollaborationCaret
 
-backend/tests/
-├── integration/
-└── unit/
-    ├── parsers/
-    ├── policies/
-    └── validators/
+HTTP server
+  -> Express routes -> controllers -> services -> repositories -> PostgreSQL
+  -> Hocuspocus adapter -> collaboration service -> policy/repository -> PostgreSQL
+                                              -> session coordinator
 ```
 
-React is the view layer, so the overall system follows MVC responsibilities while the
-Express API uses functional controller/service/repository layering expected for a
-separate SPA frontend.
+## Room and identity contract
 
-### API
+- Room names must match `document:<uuid>` exactly.
+- The browser first obtains document metadata through the authorized HTTP endpoint.
+- Sharing remains user-based: a document URL never grants access by itself. A selected
+  demo user must already have owner, editor, or viewer access to use that URL.
+- For this demo, the provider sends the selected user UUID as connection token. The
+  Hocuspocus authentication hook parses it with Zod, resolves the user, resolves room
+  access through the document service/policy, and stores `{ userId, access }` in the
+  connection context.
+- This is explicitly demo authentication equivalent to the existing `x-user-id`
+  header. Production authentication is out of scope.
+- Awareness contains only `{ id, name, color }`. Color is deterministically derived
+  from user ID using a fixed accessible palette.
 
-| Method | Path | Access | Behavior |
-| --- | --- | --- | --- |
-| GET | `/api/users` | Any valid user | List seeded users |
-| GET | `/api/documents` | User | Owned and shared lists |
-| POST | `/api/documents` | User | Create empty document |
-| GET | `/api/documents/:id` | Owner/editor | Load document and access |
-| PATCH | `/api/documents/:id` | Depends on field | Owner title; owner/editor content |
-| DELETE | `/api/documents/:id` | Owner | Delete document |
-| POST | `/api/documents/:id/shares` | Owner | Grant editor access |
-| DELETE | `/api/documents/:id/shares/:userId` | Owner | Revoke access |
-| POST | `/api/import` | User | Validate and create imported document |
+## Authorization and roles
 
-Content and title may use separate endpoints internally if that produces clearer
-authorization; the external behavior remains as specified.
+`DocumentAccess` becomes `owner | editor | viewer`. The document-share database check
+allows `editor` and `viewer`. Sharing input includes a role, defaulting to `editor` for
+backward compatibility.
 
-### Database schema
+- Owner: content read/write; title/delete/share management.
+- Editor: content read/write only.
+- Viewer: content and awareness read; awareness write; document update denied.
 
-- `users`: UUID PK, name, unique email, timestamps.
-- `documents`: UUID PK, title varchar(120), content JSONB, content-schema version,
-  owner FK, updated-by FK, optimistic-lock version, created/updated timestamps.
-- `document_shares`: document FK, user FK, role enum/text, created timestamp,
-  composite primary key.
-- Foreign keys cascade share deletion with a document and prevent orphan identities.
-- Content-schema versions provide an explicit migration path if supported TipTap nodes
-  change. Optimistic versions prevent silent overwrites across users or browser tabs.
-- One index supports owned documents ordered by update time; another supports shared
-  lookups by user. No speculative index is created for `updated_by` until a real query
-  requires it.
+Client `editable: false` improves viewer UX but is not the security boundary. The
+server inspects authenticated access for every incoming document update. Because Yjs
+wire messages multiplex sync and awareness, the adapter must reject a viewer's sync
+update while still permitting sync requests and awareness. If the selected Hocuspocus
+version cannot safely distinguish these messages in supported hooks, viewer sockets
+will use a server-supported read-only connection mechanism; implementation must not
+ship a client-only restriction.
 
-Migrations are generated SQL committed under `backend/drizzle`. Seed logic uses fixed
-UUIDs/upserts so rerunning it is safe. Local and Neon databases apply identical files.
+The in-memory collaboration session coordinator indexes active sockets by document and
+user. Share revocation disconnects that user's sessions for the document. Document
+deletion disconnects the whole room. Authorization is checked again on reconnect.
 
-### File import
+## Data model and migration
 
-Multipart upload accepts `.txt` and `.md`, maximum 1 MB. Server validation checks
-extension, MIME where meaningful, actual byte size, and UTF-8 text. Markdown is parsed
-into TipTap-compatible content using the same supported editor schema. A parse failure
-creates no document. The filename (sanitized and extension removed) becomes the title.
+Add `collaboration_documents` in its own Drizzle model:
 
-## Vercel deployment
+```text
+document_id uuid primary key references documents(id) on delete cascade
+yjs_state bytea not null
+revision integer not null default 1 check revision > 0
+updated_by uuid references users(id) on delete restrict
+created_at timestamptz not null default now()
+updated_at timestamptz not null default now()
+```
 
-- Vite output is deployed as static assets/CDN content.
-- Express is exported as a single Vercel Function under the supported entry point.
-- `/api/*` routes to the Express function; client routes fall back to `index.html`.
-- Neon marketplace integration injects production `DATABASE_URL`.
-- A pooled/serverless-safe Neon connection is used in production.
-- Migrations are an explicit release/setup step, not run concurrently on every cold
-  start.
+A new migration creates this table and updates the existing share-role check. The
+committed initial migration is immutable.
 
-## Alternatives considered
+The repository exposes focused operations only: find state, initialize state
+atomically, and update snapshot/revision. Drizzle queries do not appear in the
+Hocuspocus adapter or service.
 
-- Prisma: strong tooling but more generated/runtime workflow than this small project
-  needs; current major-version churn adds timebox risk.
-- SQLite: quickest locally but mismatched with stateless Vercel deployment.
-- Supabase: valid hosted PostgreSQL choice, but Neon has the more direct Vercel-native
-  serverless integration for this deployment.
-- Lexical/Slate: capable editors; TipTap reaches the required document behavior faster
-  and has direct structured JSON output.
-- Real auth: assignment permits mocks; implementing passwords would reduce time for
-  editor quality and introduce avoidable security scope.
+## Legacy content initialization
 
-## Risks
+On first room load:
 
-- Serverless database connection exhaustion: use Neon serverless/pooled connection and
-  avoid unbounded per-request pools.
-- Autosave races: sequence requests and ignore stale completion states.
-- Content/schema mismatch: centralize extensions and validate top-level TipTap shape.
-- Markdown fidelity: document supported subset; test headings, emphasis, and lists.
-- Vercel client routing: verify direct navigation to editor URLs after deployment.
-- Time pressure: cut delete first, then Markdown fidelity enhancements; never cut core
-  persistence, sharing enforcement, or error states.
+1. Start a database transaction and lock the document row.
+2. Load any existing collaboration row; return it when present.
+3. Resolve and authorize the document before exposing content.
+4. Create a Y.Doc and convert the existing Tiptap JSON into the named fragment used by
+   Tiptap Collaboration.
+5. Encode a complete state update and insert the collaboration row.
+6. Commit before returning the Yjs state to Hocuspocus.
+
+The transaction makes simultaneous first joins converge on one canonical state.
+Invalid legacy content fails visibly and is not replaced with an empty document.
+
+The existing JSON column remains for compatibility with document creation/import and
+as the initialization source. After initialization it is legacy-only, not an active
+content authority. The HTTP content-save service returns a conflict/actionable error
+when collaborative state exists. New/imported documents may continue to start with
+JSON and initialize when first opened.
+
+## Persistence and durability
+
+The server persists a complete compact Yjs snapshot after document changes. Saves for
+one room are serialized and coalesced so only one PostgreSQL write is active per room.
+Each committed snapshot increments `revision` and records the authenticated updating
+user when available.
+
+Hocuspocus's document lifecycle store hook is the durability boundary. A save is not
+reported as durable until the repository transaction resolves. On failure:
+
+- retain the in-memory document and mark room persistence unhealthy;
+- log an actionable error with document ID but no content/token;
+- retry with bounded backoff while the room remains active;
+- expose persistence health through a small authenticated HTTP status endpoint or
+  supported Hocuspocus stateless message so clients can distinguish synchronized from
+  durably saved;
+- never send/display `Saved` for the failed revision.
+
+The implementation will prefer the supported Hocuspocus stateless-message API if it
+can target the room reliably; otherwise the client will poll the authenticated status
+endpoint after local changes. The exact mechanism is selected against the installed
+official API without weakening the durability contract.
+
+## Frontend collaboration lifecycle
+
+`useDocumentCollaboration` owns the entire session:
+
+1. Create one Y.Doc for `{documentId, userId}`.
+2. Create IndexedDB persistence with a key namespaced by document and user.
+3. Create the Hocuspocus provider and set local awareness identity.
+4. Derive connection, sync, persistence, IndexedDB, and active-user state from provider
+   events using stable callbacks.
+5. Return the Y.Doc, provider/awareness, editor access, status, and recovery actions.
+6. On cleanup, unsubscribe every listener, destroy IndexedDB/provider/Y.Doc in a
+   defined order, and prevent stale events from updating state.
+
+The editor is created only after the collaboration session exists. `StarterKit`
+history is disabled; Yjs Collaboration owns undo/redo. The toolbar keeps its existing
+commands through the collaboration undo manager.
+
+The editor does not set initial `content` in collaborative mode because Yjs provides
+the document. Viewers receive `editable: false`. Remote caret rendering comes from the
+Tiptap collaboration-caret extension.
+
+## IndexedDB policy
+
+- Key: `ajaia:<user-id>:document:<document-id>`.
+- Cached content is local recovery state, not a server authorization grant.
+- A definitive authorization rejection clears that user's named IndexedDB database
+  before showing access denied. Transient network failures do not clear it.
+- Switching demo users creates a separate database and fully destroys the previous
+  session.
+- Browser IndexedDB unavailability degrades to online-only collaboration and displays
+  a non-blocking warning.
+
+## HTTP and DTO changes
+
+- Sharing create request accepts `{ userId, role }`, where role defaults to `editor`.
+- Document access responses may return `viewer`.
+- The existing content update route remains temporarily for unopened legacy documents
+  but rejects writes once collaborative state is present.
+- Add an authenticated collaboration persistence-status endpoint only if required by
+  the chosen acknowledgement mechanism.
+
+All request/token/room inputs use Zod. Controllers translate requests and responses;
+services coordinate use cases; repositories own all Drizzle queries; policies own role
+decisions.
+
+## Deployment and configuration
+
+- `server.ts` starts Express and the Hocuspocus built-in server in the same process.
+- `COLLABORATION_PORT` defaults to `3003`.
+- `VITE_COLLABORATION_URL` optionally overrides the browser WebSocket origin; local
+  development derives `ws://localhost:3003`.
+- Docker exposes ports 3002 and 3003; no Redis service is introduced.
+- README documents persistent-host requirements and notes that the existing Vercel
+  function cannot host the WebSocket server.
 
 ## Engineering invariants
 
 ### Resource lifecycle and cleanup
 
-- TipTap editor instances are destroyed on unmount.
-- Autosave timers and abort controllers are cleaned up.
-- File buffers are bounded and released after request completion.
-- Database clients follow the selected driver's serverless lifecycle guidance.
+- One editor, Y.Doc, provider, and IndexedDB provider per document/user session.
+- Every event registration has a paired removal.
+- Revoked/deleted sockets are removed from coordinator indexes on close.
+- Per-room persistence queues are removed after the room unloads and pending writes
+  settle.
 
-### Async coordination, cancellation, races, and stale work
+### Async coordination, cancellation, and races
 
-- Route loads abort when navigation changes.
-- Autosave sequence IDs prevent stale status updates.
-- Buttons prevent duplicate create/share/import submissions.
-- Database constraints remain the final defense against duplicate shares.
+- Legacy initialization is transactional and idempotent.
+- Persistence is serialized per room and newer snapshots cannot be overwritten by an
+  older completion.
+- React cleanup prevents events from a prior document/user session updating current UI.
+- Revocation and deletion complete their database action before disconnecting affected
+  sessions; reconnect performs a fresh authorization query.
 
-### Error and empty-state recovery UX
+### Error and recovery UX
 
-- Dashboard load errors provide Retry.
-- Editor load exposes distinct denied and missing states.
-- Autosave failures keep local changes and provide Retry.
-- Empty owned/shared sections explain their next action.
-- Import errors identify allowed types and size.
+- Access denial, connection loss, IndexedDB degradation, synchronization, and durable
+  save failure are distinct states.
+- Recoverable failures provide reconnect/retry actions.
+- Content is never silently reset after malformed persisted state or initialization
+  failure.
 
 ### Performance
 
-- Dashboard returns only card fields, not full document JSON.
-- Content is fetched only when an editor opens.
-- Autosave is debounced and request bodies are capped.
-- Database list queries use indexes and avoid N+1 collaborator lookups.
+- Snapshot writes are debounced/coalesced and never run concurrently for one room.
+- Awareness changes do not trigger PostgreSQL writes.
+- Active-user rendering deduplicates identities while preserving session cursors.
+- Full snapshot storage is accepted for this sample; update logs/compaction are a future
+  scaling option.
 
 ### Security and privacy
 
-- Mocked identity is clearly documented as demonstration-only.
-- The server verifies identity and authorization for every protected operation.
-- No database credential is exposed through Vite client environment variables.
-- Zod and upload limits constrain untrusted input.
-- Raw HTML is not stored or rendered as the canonical document format.
-- Error responses do not include database internals or document content.
+- Every WebSocket join is authenticated and authorized server-side.
+- Viewer mutation protection is server-side.
+- Room names and identities are validated before database access.
+- Logs exclude document content, Yjs binary state, and credentials.
+- IndexedDB is separated by demo identity and cleared after definitive access denial.
+- The mocked identity mechanism is documented as non-production.
+
+## Alternatives considered
+
+- Keep HTTP JSON autosave beside Yjs: rejected because it creates dual authorities and
+  can overwrite concurrent updates.
+- Append every Yjs update: rejected for this sample because compaction and replay add
+  operational complexity; compact snapshots satisfy the requirements.
+- Manually attach Hocuspocus to Express through `crossws`: supported, but the built-in
+  server on port 3003 has a simpler lifecycle and retains all standard hooks.
+- Redis adapter: rejected because multi-instance collaboration is explicitly out of
+  scope.
+
+## Primary risks
+
+- Hocuspocus viewer enforcement depends on correctly distinguishing awareness/sync
+  protocol traffic; this receives an integration test before UI completion.
+- Tiptap JSON-to-Yjs initialization must use the official transformer/extension schema
+  and preserve supported formatting.
+- Durable-save acknowledgement is not identical to provider sync; UI state must be
+  backed by a server commit signal.
+- The existing serverless deployment path cannot host long-lived WebSockets and must
+  not be presented as full-feature deployment.

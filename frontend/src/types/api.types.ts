@@ -20,11 +20,12 @@ export type DocumentDetails = DocumentCard & {
   version: number;
   createdAt: string;
 };
-export type DocumentAccess = "owner" | "editor";
+export type ShareRole = "editor" | "viewer";
+export type DocumentAccess = "owner" | ShareRole;
 export type Collaborator = {
   userId: string;
   name: string;
   email: string;
-  role: "editor";
+  role: ShareRole;
   grantedAt: string;
 };

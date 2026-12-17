@@ -1,59 +1,63 @@
-# Proposal — Ajaia Collaborative Docs
+# Proposal: Real-time Collaborative Document Editing
 
 ## Motivation
 
-Teams need a lightweight place to create, format, reopen, import, and share working
-documents. This take-home should demonstrate a complete product slice rather than a
-wide imitation of Google Docs.
-
-## Outcome
-
-Deliver an attractive React and Express application where reviewers can switch among
-mocked users, create and edit rich-text documents, import text/Markdown, and grant
-another user edit access. Data and formatting persist in PostgreSQL locally and Neon
-in production.
-
-## Stack
-
-- React 19, Vite, TypeScript, React Router
-- Tailwind CSS and Lucide React with custom reusable UI components
-- TipTap React editor with StarterKit and underline extension
-- Express 5 and TypeScript
-- PostgreSQL, Drizzle ORM/Kit, and Zod
-- Local PostgreSQL for development; Neon PostgreSQL for Vercel production
-- Vitest and Supertest
+Ajaia currently persists complete Tiptap JSON documents through debounced HTTP saves.
+That model detects concurrent writes as version conflicts and forces a reload. The
+feature will replace content autosave with a shared Yjs document synchronized through
+Hocuspocus, while preserving the existing document CRUD and sharing experience.
 
 ## Scope
 
-- Mocked Alice/Bob/Carol identity switcher
-- Owned and shared dashboard sections
-- Create, rename, edit, save, reopen, and delete documents
-- Bold, italic, underline, H1/H2, bullet/numbered lists, undo/redo
-- Debounced autosave with retryable error feedback
-- Optimistic document versions to detect conflicting saves
-- Import `.txt` and `.md` files up to 1 MB as new documents
-- Owner-managed grant/revoke editor access
-- Server-side access enforcement
-- Reproducible migrations and seed data
-- Deployment configuration and required submission documentation
+- Create one collaboration room per document using `document:<uuid>`.
+- Synchronize Tiptap content between authorized owners and editors through Yjs.
+- Add viewer shares with read-only content access enforced on both client and server.
+- Show live collaborators, remote cursors/selections, and connection/save state.
+- Persist a compact complete Yjs state in PostgreSQL.
+- Initialize existing documents from their stored Tiptap JSON exactly once.
+- Cache local Yjs updates in IndexedDB for refresh and reconnect recovery.
+- Revalidate access when connecting and disconnect active sessions after revocation or
+  deletion within the single collaboration process.
+- Keep titles, document lists, import, deletion, and sharing on the existing HTTP API.
+- Run Express on port 3002 and Hocuspocus on port 3003 from the same persistent backend
+  Node process.
+- Keep sharing user-based: the normal document URL reflects an existing role grant and
+  is not itself a public edit/view capability link.
 
 ## Acceptance criteria
 
-1. Alice can create, rename, format, autosave, leave, and reopen a document without
-   losing content or formatting.
-2. Alice can import supported text/Markdown and edit the resulting document.
-3. Alice can share with Bob; Bob sees the document under "Shared with me" and can
-   edit its content.
-4. Bob cannot rename, delete, or manage Alice's document.
-5. Carol cannot list or directly open an unshared document.
-6. UI exposes distinct loading, empty, success, and recoverable error states.
-7. Type-check, production build, policy/API tests, and browser smoke flow pass.
-8. Vercel serves the Vite frontend and Express API, which persists to Neon.
+1. Two editors in one room exchange changes immediately and converge after concurrent
+   edits.
+2. Independent concurrent changes are retained without legacy HTTP conflicts.
+3. Awareness displays active users, stable colors, cursors, and selections and removes
+   disconnected users.
+4. The UI exposes connecting, synchronizing, saved, reconnecting/offline, and error
+   states without claiming database durability prematurely.
+5. Collaborative content survives browser refresh and backend restart.
+6. IndexedDB restores unsynchronized local edits and sends them after reconnection.
+7. Legacy JSON initializes one canonical Yjs state even under simultaneous first joins.
+8. Owner/editor writes are accepted, viewer writes are rejected server-side, and
+   unauthorized connections are denied.
+9. Share revocation and document deletion terminate affected live sessions in the
+   single backend process.
+10. Editor/provider/listener resources are destroyed on navigation, document change,
+    and demo-user change.
+11. Existing non-content behavior remains functional and collaborative content cannot
+    be overwritten through the legacy save endpoint.
+12. Type-check, tests, build, Docker validation, and two-client browser verification
+    pass.
 
 ## Non-goals
 
-- Real authentication or email invitations
-- Real-time editing, presence, comments, suggestions, or version history
-- `.docx`, PDF, attachments, images, tables, or public links
-- Viewer/commenter roles or ownership transfer
-- Google Docs pixel parity
+- Redis, horizontal scaling, multi-instance room fan-out, or distributed revocation.
+- Comments, suggestions, version history, audit logging, rollback, or named snapshots.
+- Collaborative document titles or sharing changes.
+- Production identity/session infrastructure.
+- Replacing the existing document CRUD, import, or dashboard implementation.
+
+## Delivery boundary
+
+The sample guarantees collaboration and immediate revocation only while all clients
+connect to one persistent backend process. Production serverless HTTP deployment may
+remain for non-collaborative endpoints, but the WebSocket feature requires a persistent
+Node host and PostgreSQL connection.

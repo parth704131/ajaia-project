@@ -26,9 +26,9 @@ export function findDocumentsSharedWithUser(userId: string) {
     .orderBy(desc(documents.updatedAt));
 }
 
-export async function isSharedWithUser(documentId: string, userId: string) {
+export async function findShareRole(documentId: string, userId: string) {
   const [share] = await getDatabase()
-    .select({ documentId: documentShares.documentId })
+    .select({ role: documentShares.role })
     .from(documentShares)
     .where(
       and(
@@ -37,7 +37,7 @@ export async function isSharedWithUser(documentId: string, userId: string) {
       ),
     )
     .limit(1);
-  return Boolean(share);
+  return (share?.role as "editor" | "viewer" | undefined) ?? null;
 }
 
 export function findDocumentCollaborators(documentId: string) {
@@ -55,10 +55,14 @@ export function findDocumentCollaborators(documentId: string) {
     .orderBy(users.name);
 }
 
-export async function createDocumentShare(documentId: string, userId: string) {
+export async function createDocumentShare(
+  documentId: string,
+  userId: string,
+  role: "editor" | "viewer",
+) {
   const [share] = await getDatabase()
     .insert(documentShares)
-    .values({ documentId, userId, role: "editor" })
+    .values({ documentId, userId, role })
     .onConflictDoNothing()
     .returning({
       documentId: documentShares.documentId,

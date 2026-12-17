@@ -236,18 +236,25 @@ function DocumentSection({
   onRequestDelete?: (document: DocumentCardType) => void;
 }) {
   return (
-    <section className="mt-14">
-      <div className="mb-5">
-        <h2 className="text-xl font-bold tracking-[-0.03em]">{title}</h2>
-        <p className="mt-1 text-sm text-ink-500">{subtitle}</p>
+    <section className="mt-12">
+      <div className="mb-4 flex items-end justify-between gap-4 border-b border-line pb-4">
+        <div>
+          <h2 className="text-xl font-bold tracking-[-0.03em]">{title}</h2>
+          <p className="mt-1 text-sm text-ink-500">{subtitle}</p>
+        </div>
+        {!loading && documents.length > 0 && (
+          <span className="rounded-full bg-white px-2.5 py-1 text-xs font-bold text-ink-500 shadow-sm">
+            {documents.length}
+          </span>
+        )}
       </div>
       {loading ? (
-        <div className="grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
-          <div className="h-64 animate-pulse rounded-2xl bg-white" />
-          <div className="h-64 animate-pulse rounded-2xl bg-white" />
+        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+          <div className="h-36 animate-pulse rounded-2xl bg-white" />
+          <div className="h-36 animate-pulse rounded-2xl bg-white" />
         </div>
       ) : documents.length ? (
-        <div className="grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
+        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
           {documents.map((document) => (
             <DocumentCard
               key={document.id}

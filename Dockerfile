@@ -9,6 +9,6 @@ RUN npm ci
 
 COPY . .
 
-EXPOSE 5173 3002
+EXPOSE 5173 3002 3003
 
 CMD ["npm", "run", "dev:docker"]

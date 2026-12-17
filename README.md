@@ -47,7 +47,7 @@ Intentionally reset the Docker database:
 docker compose down --volumes
 ```
 
-The frontend and API use ports 5173 and 3002. Docker uses the local-only PostgreSQL
+The frontend, API, and collaboration server use ports 5173, 3002, and 3003. Docker uses the local-only PostgreSQL
 credentials `postgres` / `postgres`; they must not be reused in a deployed environment.
 
 ## Local setup
@@ -68,6 +68,8 @@ Default local configuration:
 ```env
 DATABASE_URL=postgresql://YOUR_POSTGRES_USER@localhost:5432/ajaia_docs
 PORT=3002
+COLLABORATION_PORT=3003
+VITE_COLLABORATION_URL=ws://localhost:3003
 ```
 
 Update `YOUR_POSTGRES_USER` for your machine. Add a password to the URL if your local
@@ -77,6 +79,7 @@ Open:
 
 - Frontend: <http://localhost:5173>
 - API health: <http://localhost:3002/api/health>
+- Collaboration WebSocket: <ws://localhost:3003>
 
 If port 5173 is occupied, Vite prints the next available URL. Port 3002 is used to
 avoid the common 3001 conflict in the review environment.

@@ -20,6 +20,8 @@ services:
     environment:
       DATABASE_URL: postgresql://postgres:postgres@database:5432/ajaia_docs
       PORT: 3002
+      COLLABORATION_PORT: 3003
+      VITE_COLLABORATION_URL: ws://localhost:3003
     depends_on:
       database:
         condition: service_healthy
@@ -28,6 +30,7 @@ services:
     ports:
       - "5173:5173"
       - "3002:3002"
+      - "3003:3003"
     volumes:
       - .:/app
       - node_modules:/app/node_modules

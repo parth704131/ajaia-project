@@ -1,9 +1,8 @@
-import Underline from "@tiptap/extension-underline";
 import StarterKit from "@tiptap/starter-kit";
 
 export const editorExtensions = [
   StarterKit.configure({
     heading: { levels: [1, 2] },
+    undoRedo: false,
   }),
-  Underline,
 ];

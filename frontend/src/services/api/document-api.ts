@@ -4,6 +4,7 @@ import type {
   DocumentAccess,
   DocumentCard,
   DocumentDetails,
+  ShareRole,
 } from "../../types/api.types";
 import { apiRequest } from "./client";
 
@@ -92,11 +93,12 @@ export function shareDocument(
   documentId: string,
   ownerId: string,
   userId: string,
+  role: ShareRole,
 ) {
   return apiRequest(`/documents/${documentId}/shares`, {
     method: "POST",
     userId: ownerId,
-    body: JSON.stringify({ userId }),
+    body: JSON.stringify({ userId, role }),
   });
 }
 

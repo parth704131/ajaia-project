@@ -28,7 +28,10 @@ export const documentShares = pgTable(
   (table) => [
     primaryKey({ columns: [table.documentId, table.userId] }),
     index("document_shares_user_idx").on(table.userId),
-    check("document_shares_role_valid", sql`${table.role} = 'editor'`),
+    check(
+      "document_shares_role_valid",
+      sql`${table.role} IN ('editor', 'viewer')`,
+    ),
   ],
 );
 

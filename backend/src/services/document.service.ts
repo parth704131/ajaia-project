@@ -1,18 +1,22 @@
 import type { DocumentContent } from "../db/content.js";
 import { conflict, forbidden, notFound } from "../errors/app-error.js";
-import { resolveDocumentAccess } from "../policies/document.policy.js";
+import {
+  canEditDocument,
+  resolveDocumentAccess,
+} from "../policies/document.policy.js";
 import * as documentRepository from "../repositories/document.repository.js";
 import * as shareRepository from "../repositories/share.repository.js";
+import { closeDocumentRoom } from "./collaboration/collaboration-session.service.js";
 
 async function requireDocumentAccess(documentId: string, userId: string) {
   const document = await documentRepository.findDocumentById(documentId);
   if (!document) throw notFound("Document not found");
 
-  const shared =
+  const sharedRole =
     document.ownerId === userId
-      ? false
-      : await shareRepository.isSharedWithUser(documentId, userId);
-  const access = resolveDocumentAccess(document, userId, shared);
+      ? null
+      : await shareRepository.findShareRole(documentId, userId);
+  const access = resolveDocumentAccess(document, userId, sharedRole);
   if (!access) throw forbidden();
 
   return { document, access };
@@ -64,23 +68,16 @@ export async function saveDocumentContent(
   content: DocumentContent,
   expectedVersion: number,
 ) {
-  await requireDocumentAccess(documentId, userId);
-  const document = await documentRepository.updateDocumentContent(
-    documentId,
-    content,
-    userId,
-    expectedVersion,
-  );
-  if (!document) {
-    throw conflict(
-      "This document was updated elsewhere. Reload to get the latest version.",
-    );
-  }
-  return document;
+  void content;
+  void expectedVersion;
+  const { access } = await requireDocumentAccess(documentId, userId);
+  if (!canEditDocument(access)) throw forbidden("Viewers cannot edit documents");
+  throw conflict("Document content must be edited through real-time collaboration");
 }
 
 export async function deleteDocument(documentId: string, userId: string) {
   await requireDocumentOwner(documentId, userId);
   const document = await documentRepository.deleteDocument(documentId);
   if (!document) throw notFound("Document not found");
+  closeDocumentRoom(documentId);
 }

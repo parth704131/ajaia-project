@@ -111,3 +111,25 @@ button:disabled {
     min-height: 68vh;
   }
 }
+.collaboration-carets__caret {
+  border-left: 2px solid;
+  margin-left: -1px;
+  margin-right: -1px;
+  pointer-events: none;
+  position: relative;
+}
+
+.collaboration-carets__label {
+  border-radius: 4px;
+  box-shadow: 0 1px 3px rgb(0 0 0 / 18%);
+  color: white;
+  font-size: 10px;
+  font-weight: 600;
+  left: 4px;
+  line-height: 1.2;
+  padding: 2px 4px;
+  position: absolute;
+  top: -1.35rem;
+  white-space: nowrap;
+  z-index: 20;
+}
